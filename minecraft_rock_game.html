@@ -1,0 +1,539 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Minecraft Rock Fall Game</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: 'Arial', sans-serif;
+            background: linear-gradient(135deg, #1e3c72 0%, #2a5298 100%);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            padding: 20px;
+        }
+        
+        .game-container {
+            background: #2c3e50;
+            border-radius: 15px;
+            padding: 20px;
+            box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
+            text-align: center;
+        }
+        
+        h1 {
+            color: #ecf0f1;
+            margin-bottom: 10px;
+            text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.5);
+        }
+        
+        .game-info {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 15px;
+            color: #ecf0f1;
+            font-size: 18px;
+        }
+        
+        .hearts {
+            display: flex;
+            gap: 5px;
+        }
+        
+        .heart {
+            width: 30px;
+            height: 30px;
+            background: #e74c3c;
+            clip-path: polygon(50% 0%, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%);
+        }
+        
+        .heart.lost {
+            background: #7f8c8d;
+            opacity: 0.3;
+        }
+        
+        .coins {
+            color: #f39c12;
+            font-weight: bold;
+        }
+        
+        canvas {
+            border: 3px solid #34495e;
+            border-radius: 10px;
+            background: #87CEEB;
+            display: block;
+            box-shadow: inset 0 0 20px rgba(0, 0, 0, 0.3);
+        }
+        
+        .controls {
+            margin-top: 15px;
+            color: #ecf0f1;
+            font-size: 14px;
+        }
+        
+        .game-over {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(0, 0, 0, 0.9);
+            color: #ecf0f1;
+            padding: 30px;
+            border-radius: 15px;
+            text-align: center;
+            display: none;
+        }
+        
+        .game-over.show {
+            display: block;
+        }
+        
+        .game-over h2 {
+            font-size: 36px;
+            margin-bottom: 20px;
+        }
+        
+        .game-over.win {
+            color: #2ecc71;
+        }
+        
+        .game-over.lose {
+            color: #e74c3c;
+        }
+        
+        button {
+            background: #3498db;
+            color: white;
+            border: none;
+            padding: 12px 24px;
+            font-size: 18px;
+            border-radius: 8px;
+            cursor: pointer;
+            margin-top: 15px;
+            transition: background 0.3s;
+        }
+        
+        button:hover {
+            background: #2980b9;
+        }
+    </style>
+</head>
+<body>
+    <div class="game-container">
+        <h1>⛏️ Minecraft Rock Fall ⛏️</h1>
+        <div class="game-info">
+            <div class="hearts">
+                <div class="heart" id="heart1"></div>
+                <div class="heart" id="heart2"></div>
+                <div class="heart" id="heart3"></div>
+            </div>
+            <div class="coins">💰 Coins: <span id="coinCount">0</span>/10</div>
+        </div>
+        <canvas id="gameCanvas" width="800" height="600"></canvas>
+        <div class="controls">
+            Use ← → Arrow Keys or A D to move | Avoid rocks! Collect coins!
+        </div>
+        <div class="game-over" id="gameOver">
+            <h2 id="gameOverText">Game Over</h2>
+            <p id="gameOverMessage"></p>
+            <button onclick="restartGame()">Play Again</button>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        // Game state
+        let gameState = {
+            hearts: 3,
+            coins: 0,
+            gameOver: false,
+            win: false
+        };
+        
+        // Monster
+        const monster = {
+            x: canvas.width / 2,
+            y: canvas.height - 60,
+            width: 50,
+            height: 50,
+            speed: 5,
+            hitFlash: 0,
+            color: '#2ecc71'
+        };
+        
+        // Arrays for falling objects
+        let rocks = [];
+        let coins = [];
+        let particles = [];
+        
+        // Rock properties
+        const rockSpawnRate = 0.02;
+        const coinSpawnRate = 0.01;
+        const rockSpeed = 2;
+        const coinSpeed = 1.5;
+        
+        // Input handling
+        const keys = {};
+        
+        document.addEventListener('keydown', (e) => {
+            keys[e.key] = true;
+            if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
+                keys['left'] = true;
+            }
+            if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
+                keys['right'] = true;
+            }
+        });
+        
+        document.addEventListener('keyup', (e) => {
+            keys[e.key] = false;
+            if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
+                keys['left'] = false;
+            }
+            if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
+                keys['right'] = false;
+            }
+        });
+        
+        // Draw monster
+        function drawMonster() {
+            ctx.save();
+            
+            // Flash red when hit
+            if (monster.hitFlash > 0) {
+                ctx.fillStyle = '#e74c3c';
+                monster.hitFlash--;
+            } else {
+                ctx.fillStyle = monster.color;
+            }
+            
+            // Draw body (square)
+            ctx.fillRect(monster.x, monster.y, monster.width, monster.height);
+            
+            // Draw outline
+            ctx.strokeStyle = '#1a1a1a';
+            ctx.lineWidth = 3;
+            ctx.strokeRect(monster.x, monster.y, monster.width, monster.height);
+            
+            // Draw big eye
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath();
+            ctx.arc(monster.x + monster.width / 2, monster.y + monster.height / 2, 15, 0, Math.PI * 2);
+            ctx.fill();
+            
+            ctx.fillStyle = '#000000';
+            ctx.beginPath();
+            ctx.arc(monster.x + monster.width / 2, monster.y + monster.height / 2, 10, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // Draw pupil
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath();
+            ctx.arc(monster.x + monster.width / 2 - 3, monster.y + monster.height / 2 - 3, 3, 0, Math.PI * 2);
+            ctx.fill();
+            
+            ctx.restore();
+        }
+        
+        // Draw rock
+        function drawRock(rock) {
+            ctx.save();
+            ctx.fillStyle = '#5d4e37';
+            ctx.strokeStyle = '#3d2e17';
+            ctx.lineWidth = 2;
+            
+            // Draw cube-like rock
+            const size = rock.size;
+            ctx.fillRect(rock.x, rock.y, size, size);
+            ctx.strokeRect(rock.x, rock.y, size, size);
+            
+            // Add some detail lines
+            ctx.strokeStyle = '#3d2e17';
+            ctx.beginPath();
+            ctx.moveTo(rock.x + size / 3, rock.y);
+            ctx.lineTo(rock.x + size / 3, rock.y + size);
+            ctx.moveTo(rock.x + size * 2 / 3, rock.y);
+            ctx.lineTo(rock.x + size * 2 / 3, rock.y + size);
+            ctx.stroke();
+            
+            ctx.restore();
+        }
+        
+        // Draw coin
+        function drawCoin(coin) {
+            ctx.save();
+            
+            // Draw golden coin
+            ctx.fillStyle = '#f39c12';
+            ctx.strokeStyle = '#d68910';
+            ctx.lineWidth = 2;
+            
+            ctx.beginPath();
+            ctx.arc(coin.x + coin.size / 2, coin.y + coin.size / 2, coin.size / 2, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+            
+            // Draw $ symbol
+            ctx.fillStyle = '#ffffff';
+            ctx.font = 'bold ' + (coin.size * 0.6) + 'px Arial';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('$', coin.x + coin.size / 2, coin.y + coin.size / 2);
+            
+            ctx.restore();
+        }
+        
+        // Draw particles
+        function drawParticles() {
+            particles.forEach((particle, index) => {
+                ctx.save();
+                ctx.fillStyle = particle.color;
+                ctx.globalAlpha = particle.alpha;
+                ctx.fillRect(particle.x, particle.y, particle.size, particle.size);
+                ctx.restore();
+                
+                particle.x += particle.vx;
+                particle.y += particle.vy;
+                particle.alpha -= 0.02;
+                particle.size -= 0.2;
+                
+                if (particle.alpha <= 0 || particle.size <= 0) {
+                    particles.splice(index, 1);
+                }
+            });
+        }
+        
+        // Create explosion particles
+        function createExplosion(x, y, color) {
+            for (let i = 0; i < 15; i++) {
+                particles.push({
+                    x: x,
+                    y: y,
+                    vx: (Math.random() - 0.5) * 8,
+                    vy: (Math.random() - 0.5) * 8,
+                    size: Math.random() * 8 + 4,
+                    color: color,
+                    alpha: 1
+                });
+            }
+        }
+        
+        // Spawn rock
+        function spawnRock() {
+            if (Math.random() < rockSpawnRate) {
+                rocks.push({
+                    x: Math.random() * (canvas.width - 40),
+                    y: -40,
+                    size: Math.random() * 20 + 25,
+                    speed: rockSpeed + Math.random() * 1
+                });
+            }
+        }
+        
+        // Spawn coin
+        function spawnCoin() {
+            if (Math.random() < coinSpawnRate) {
+                coins.push({
+                    x: Math.random() * (canvas.width - 30),
+                    y: -30,
+                    size: 25,
+                    speed: coinSpeed + Math.random() * 0.5
+                });
+            }
+        }
+        
+        // Check collision
+        function checkCollision(rect1, rect2) {
+            return rect1.x < rect2.x + rect2.width &&
+                   rect1.x + rect1.width > rect2.x &&
+                   rect1.y < rect2.y + rect2.height &&
+                   rect1.y + rect1.height > rect2.y;
+        }
+        
+        // Update game
+        function update() {
+            if (gameState.gameOver) return;
+            
+            // Move monster
+            if (keys['left'] || keys['ArrowLeft'] || keys['a'] || keys['A']) {
+                monster.x -= monster.speed;
+            }
+            if (keys['right'] || keys['ArrowRight'] || keys['d'] || keys['D']) {
+                monster.x += monster.speed;
+            }
+            
+            // Keep monster on screen
+            monster.x = Math.max(0, Math.min(canvas.width - monster.width, monster.x));
+            
+            // Spawn objects
+            spawnRock();
+            spawnCoin();
+            
+            // Update rocks
+            rocks.forEach((rock, index) => {
+                rock.y += rock.speed;
+                
+                // Check if rock hits bottom
+                if (rock.y > canvas.height) {
+                    // Create explosion at bottom
+                    createExplosion(rock.x + rock.size / 2, canvas.height, '#5d4e37');
+                    rocks.splice(index, 1);
+                    return;
+                }
+                
+                // Check collision with monster
+                if (checkCollision(
+                    {x: rock.x, y: rock.y, width: rock.size, height: rock.size},
+                    {x: monster.x, y: monster.y, width: monster.width, height: monster.height}
+                )) {
+                    // Hit monster
+                    gameState.hearts--;
+                    monster.hitFlash = 30;
+                    createExplosion(rock.x + rock.size / 2, rock.y + rock.size / 2, '#e74c3c');
+                    rocks.splice(index, 1);
+                    updateHearts();
+                    
+                    if (gameState.hearts <= 0) {
+                        gameOver(false);
+                    }
+                }
+            });
+            
+            // Update coins
+            coins.forEach((coin, index) => {
+                coin.y += coin.speed;
+                
+                // Check if coin hits bottom
+                if (coin.y > canvas.height) {
+                    coins.splice(index, 1);
+                    return;
+                }
+                
+                // Check collision with monster
+                if (checkCollision(
+                    {x: coin.x, y: coin.y, width: coin.size, height: coin.size},
+                    {x: monster.x, y: monster.y, width: monster.width, height: monster.height}
+                )) {
+                    // Collect coin
+                    gameState.coins++;
+                    createExplosion(coin.x + coin.size / 2, coin.y + coin.size / 2, '#f39c12');
+                    coins.splice(index, 1);
+                    updateCoinCount();
+                    
+                    if (gameState.coins >= 10) {
+                        gameOver(true);
+                    }
+                }
+            });
+        }
+        
+        // Draw game
+        function draw() {
+            // Clear canvas
+            ctx.fillStyle = '#87CEEB';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            
+            // Draw ground
+            ctx.fillStyle = '#8B7355';
+            ctx.fillRect(0, canvas.height - 10, canvas.width, 10);
+            
+            // Draw grass on ground
+            ctx.fillStyle = '#7CB342';
+            ctx.fillRect(0, canvas.height - 10, canvas.width, 5);
+            
+            // Draw falling objects
+            rocks.forEach(drawRock);
+            coins.forEach(drawCoin);
+            
+            // Draw particles
+            drawParticles();
+            
+            // Draw monster
+            drawMonster();
+        }
+        
+        // Update UI
+        function updateHearts() {
+            for (let i = 1; i <= 3; i++) {
+                const heart = document.getElementById(`heart${i}`);
+                if (i <= gameState.hearts) {
+                    heart.classList.remove('lost');
+                } else {
+                    heart.classList.add('lost');
+                }
+            }
+        }
+        
+        function updateCoinCount() {
+            document.getElementById('coinCount').textContent = gameState.coins;
+        }
+        
+        // Game over
+        function gameOver(win) {
+            gameState.gameOver = true;
+            gameState.win = win;
+            
+            const gameOverDiv = document.getElementById('gameOver');
+            const gameOverText = document.getElementById('gameOverText');
+            const gameOverMessage = document.getElementById('gameOverMessage');
+            
+            gameOverDiv.classList.add('show');
+            
+            if (win) {
+                gameOverDiv.classList.add('win');
+                gameOverDiv.classList.remove('lose');
+                gameOverText.textContent = 'You Win! 🎉';
+                gameOverMessage.textContent = `You collected 10 coins! Great job!`;
+            } else {
+                gameOverDiv.classList.add('lose');
+                gameOverDiv.classList.remove('win');
+                gameOverText.textContent = 'Game Over! 💀';
+                gameOverMessage.textContent = `You were hit 3 times. Try again!`;
+            }
+        }
+        
+        // Restart game
+        function restartGame() {
+            gameState.hearts = 3;
+            gameState.coins = 0;
+            gameState.gameOver = false;
+            gameState.win = false;
+            
+            rocks = [];
+            coins = [];
+            particles = [];
+            
+            monster.x = canvas.width / 2;
+            monster.hitFlash = 0;
+            monster.color = '#2ecc71';
+            
+            updateHearts();
+            updateCoinCount();
+            
+            document.getElementById('gameOver').classList.remove('show');
+        }
+        
+        // Game loop
+        function gameLoop() {
+            update();
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+        
+        // Initialize
+        updateHearts();
+        updateCoinCount();
+        gameLoop();
+    </script>
+</body>
+</html>
