@@ -1,0 +1,972 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Spiderman vs Green Goblin</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            background: #1a1a2e;
+            font-family: 'Arial', sans-serif;
+        }
+        #gameContainer {
+            position: relative;
+            border: 3px solid #fff;
+            box-shadow: 0 0 20px rgba(255, 255, 255, 0.3);
+        }
+        #gameCanvas {
+            display: block;
+            background: linear-gradient(to bottom, #4a90e2 0%, #87CEEB 50%, #98D8E8 100%);
+        }
+        #ui {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            color: white;
+            font-size: 18px;
+            font-weight: bold;
+            text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.8);
+            z-index: 10;
+            background: rgba(0, 0, 0, 0.5);
+            padding: 15px;
+            border-radius: 10px;
+            border: 2px solid rgba(255, 255, 255, 0.3);
+        }
+        #ui div {
+            margin: 5px 0;
+        }
+        #gameOver {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(0, 0, 0, 0.9);
+            color: white;
+            padding: 30px;
+            border-radius: 10px;
+            text-align: center;
+            display: none;
+            z-index: 100;
+        }
+        #gameOver h2 {
+            margin: 0 0 20px 0;
+            font-size: 36px;
+        }
+        #gameOver button {
+            padding: 10px 20px;
+            font-size: 18px;
+            background: #ff0000;
+            color: white;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+        }
+        #gameOver button:hover {
+            background: #cc0000;
+        }
+    </style>
+</head>
+<body>
+    <div id="gameContainer">
+        <canvas id="gameCanvas" width="1200" height="600"></canvas>
+        <div id="ui">
+            <div>💰 Coins: <span id="coinCount">0</span>/10</div>
+            <div>❤️ Health: <span id="healthCount">3</span>/3</div>
+            <div style="margin-top: 10px; font-size: 14px; opacity: 0.9;">Press SPACEBAR to shoot webs</div>
+        </div>
+        <div id="gameOver">
+            <h2 id="gameOverText"></h2>
+            <button onclick="restartGame()">Restart</button>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const coinCountEl = document.getElementById('coinCount');
+        const healthCountEl = document.getElementById('healthCount');
+        const gameOverEl = document.getElementById('gameOver');
+        const gameOverTextEl = document.getElementById('gameOverText');
+
+        // Game state
+        let gameState = 'playing';
+        let coins = 0;
+        let health = 3;
+        let keys = {};
+        const MAX_GOBLINS = 3;
+
+        // Spiderman
+        const spiderman = {
+            x: 0, // Will be set to center in init
+            y: 400,
+            width: 50,
+            height: 60,
+            speed: 2.5,
+            vx: 0,
+            vy: 0,
+            onGround: false,
+            jumpPower: 15,
+            gravity: 0.8,
+            direction: 1
+        };
+
+        // Arrays for game objects
+        let goblins = [];
+        let webs = [];
+        let slime = [];
+        let coins_array = [];
+        let particles = [];
+
+        // Ground level
+        const groundY = 400;
+        
+        // Ranges
+        const WEB_RANGE = 400;
+        const SLIME_RANGE = 40; // 1/10 of web range
+
+        // Initialize game
+        function init() {
+            // Center Spiderman
+            spiderman.x = canvas.width / 2 - spiderman.width / 2;
+            spiderman.y = groundY - spiderman.height;
+            
+            // Start spawning goblins immediately from both sides (3 goblins)
+            spawnGoblin();
+            setTimeout(() => spawnGoblin(), 500);
+            setTimeout(() => spawnGoblin(), 1000);
+
+            updateUI();
+            gameLoop();
+        }
+        
+        // Spawn a goblin with proper spacing (from either side)
+        function spawnGoblin() {
+            // Count goblins currently on screen
+            const onScreenGoblins = goblins.filter(g => 
+                g.x > -100 && g.x < canvas.width + 100 && 
+                (g.state === 'normal' || g.state === 'webbed' || g.state === 'running')
+            );
+            
+            // Don't spawn if we're at max
+            if (onScreenGoblins.length >= MAX_GOBLINS) {
+                return;
+            }
+            
+            // Randomly choose left or right side
+            const spawnFromRight = Math.random() > 0.5;
+            const minDistance = 200; // Minimum spacing between goblins
+            
+            // Find a good spawn position (spaced out from other goblins)
+            let spawnX = spawnFromRight ? canvas.width + 50 : -50;
+            const spawnDirection = spawnFromRight ? -1 : 1; // -1 for right side (moves left), 1 for left side (moves right)
+            
+            // Try to find a position that's far enough from other goblins
+            let attempts = 0;
+            while (attempts < 10) {
+                let tooClose = false;
+                for (let goblin of onScreenGoblins) {
+                    if (Math.abs(spawnX - goblin.x) < minDistance) {
+                        tooClose = true;
+                        break;
+                    }
+                }
+                if (!tooClose) {
+                    break;
+                }
+                spawnX += spawnFromRight ? -minDistance : minDistance;
+                attempts++;
+            }
+            
+            createGoblin(spawnX, groundY - 55, spawnDirection);
+        }
+
+        // Create a goblin
+        function createGoblin(x, y, direction = -1) {
+            goblins.push({
+                x: x,
+                y: y,
+                width: 45,
+                height: 55,
+                speed: 0.5,
+                direction: direction, // -1 for moving left (from right), 1 for moving right (from left)
+                state: 'normal', // 'normal', 'webbed', 'running'
+                hit: false,
+                webbedTime: 0,
+                lastShot: 0,
+                shotCooldown: 2000 // 2 seconds
+            });
+        }
+
+        // Create a web
+        function createWeb(x, y, direction) {
+            webs.push({
+                x: x,
+                y: y,
+                startX: spiderman.x + spiderman.width / 2,
+                startY: spiderman.y + spiderman.height / 2,
+                width: 10,
+                height: 10,
+                speed: 12,
+                direction: direction,
+                range: WEB_RANGE,
+                distance: 0
+            });
+        }
+
+        // Create slime
+        function createSlime(x, y, direction) {
+            slime.push({
+                x: x,
+                y: y,
+                width: 15,
+                height: 15,
+                speed: 8,
+                direction: direction,
+                range: SLIME_RANGE,
+                distance: 0
+            });
+        }
+
+        // Create coin
+        function createCoin(x, y) {
+            coins_array.push({
+                x: x,
+                y: y,
+                width: 20,
+                height: 20,
+                collected: false,
+                rotation: 0
+            });
+        }
+
+        // Create particles
+        function createParticles(x, y, color) {
+            for (let i = 0; i < 10; i++) {
+                particles.push({
+                    x: x,
+                    y: y,
+                    vx: (Math.random() - 0.5) * 6,
+                    vy: (Math.random() - 0.5) * 6,
+                    life: 40,
+                    maxLife: 40,
+                    color: color,
+                    size: 2 + Math.random() * 4
+                });
+            }
+        }
+
+        // Input handling
+        document.addEventListener('keydown', (e) => {
+            keys[e.code] = true;
+            if (e.code === 'Space') {
+                e.preventDefault();
+                if (gameState === 'playing') {
+                    shootWeb();
+                } else if (gameState === 'won' || gameState === 'lost') {
+                    restartGame();
+                }
+            }
+        });
+
+        document.addEventListener('keyup', (e) => {
+            keys[e.code] = false;
+        });
+
+        // Shoot web
+        function shootWeb() {
+            const direction = spiderman.direction;
+            createWeb(
+                spiderman.x + (direction === 1 ? spiderman.width : 0),
+                spiderman.y + spiderman.height / 2,
+                direction
+            );
+        }
+
+        // Update Spiderman
+        function updateSpiderman() {
+            spiderman.vx = 0;
+            if (keys['KeyA'] || keys['ArrowLeft']) {
+                spiderman.vx = -spiderman.speed;
+                spiderman.direction = -1;
+            }
+            if (keys['KeyD'] || keys['ArrowRight']) {
+                spiderman.vx = spiderman.speed;
+                spiderman.direction = 1;
+            }
+
+            if ((keys['KeyW'] || keys['ArrowUp']) && spiderman.onGround) {
+                spiderman.vy = -spiderman.jumpPower;
+                spiderman.onGround = false;
+            }
+
+            spiderman.vy += spiderman.gravity;
+            spiderman.y += spiderman.vy;
+
+            if (spiderman.y + spiderman.height > groundY) {
+                spiderman.y = groundY - spiderman.height;
+                spiderman.vy = 0;
+                spiderman.onGround = true;
+            }
+
+            spiderman.x += spiderman.vx;
+            spiderman.x = Math.max(0, Math.min(canvas.width - spiderman.width, spiderman.x));
+        }
+
+        // Update goblins
+        function updateGoblins() {
+            goblins.forEach((goblin, index) => {
+                if (goblin.state === 'normal') {
+                    const dx = spiderman.x - goblin.x;
+                    const distance = Math.abs(dx);
+                    
+                    // Always move towards Spiderman
+                    goblin.direction = dx > 0 ? 1 : -1;
+                    goblin.x += goblin.speed * goblin.direction;
+
+                    // Shoot slime if close enough
+                    const now = Date.now();
+                    if (distance < SLIME_RANGE && now - goblin.lastShot > goblin.shotCooldown) {
+                        createSlime(
+                            goblin.x + (goblin.direction === 1 ? goblin.width : 0),
+                            goblin.y + goblin.height / 2,
+                            goblin.direction
+                        );
+                        goblin.lastShot = now;
+                    }
+                } else if (goblin.state === 'webbed') {
+                    goblin.webbedTime++;
+                    if (goblin.webbedTime > 60) { // 1 second at 60fps
+                        goblin.state = 'running';
+                        createCoin(goblin.x + goblin.width / 2, goblin.y + goblin.height / 2);
+                        createParticles(goblin.x + goblin.width / 2, goblin.y + goblin.height / 2, '#ffd700');
+                    }
+                } else if (goblin.state === 'running') {
+                    // Run away (move in opposite direction from Spiderman)
+                    goblin.x += goblin.speed * 2 * (spiderman.x < goblin.x ? 1 : -1);
+                    if (goblin.x < -100 || goblin.x > canvas.width + 100) {
+                        goblins.splice(index, 1);
+                        // Spawn new goblin to replace this one
+                        spawnGoblin();
+                    }
+                }
+
+                // Keep goblins at ground level
+                if (goblin.y + goblin.height !== groundY) {
+                    goblin.y = groundY - goblin.height;
+                }
+            });
+            
+            // Maintain exactly 3 goblins on screen
+            const onScreenGoblins = goblins.filter(g => 
+                g.x > -100 && g.x < canvas.width + 100 && 
+                (g.state === 'normal' || g.state === 'webbed' || g.state === 'running')
+            );
+            
+            while (onScreenGoblins.length < MAX_GOBLINS) {
+                spawnGoblin();
+                // Recalculate after spawning
+                const updatedOnScreen = goblins.filter(g => 
+                    g.x > -100 && g.x < canvas.width + 100 && 
+                    (g.state === 'normal' || g.state === 'webbed' || g.state === 'running')
+                );
+                if (updatedOnScreen.length >= MAX_GOBLINS) break;
+            }
+        }
+
+        // Update webs
+        function updateWebs() {
+            webs.forEach((web, index) => {
+                web.x += web.speed * web.direction;
+                web.distance += web.speed;
+
+                if (web.distance > web.range || web.x < 0 || web.x > canvas.width) {
+                    webs.splice(index, 1);
+                    return;
+                }
+
+                // Check collision with goblins
+                goblins.forEach((goblin) => {
+                    if (goblin.state === 'normal' &&
+                        web.x < goblin.x + goblin.width &&
+                        web.x + web.width > goblin.x &&
+                        web.y < goblin.y + goblin.height &&
+                        web.y + web.height > goblin.y) {
+                        goblin.state = 'webbed';
+                        goblin.webbedTime = 0;
+                        webs.splice(index, 1);
+                        createParticles(goblin.x + goblin.width / 2, goblin.y + goblin.height / 2, '#ffffff');
+                    }
+                });
+            });
+        }
+
+        // Update slime
+        function updateSlime() {
+            slime.forEach((s, index) => {
+                s.x += s.speed * s.direction;
+                s.distance += s.speed;
+
+                // Remove if out of range
+                if (s.distance > s.range || s.x < 0 || s.x > canvas.width) {
+                    slime.splice(index, 1);
+                    return;
+                }
+
+                // Check collision with Spiderman
+                if (s.x < spiderman.x + spiderman.width &&
+                    s.x + s.width > spiderman.x &&
+                    s.y < spiderman.y + spiderman.height &&
+                    s.y + s.height > spiderman.y) {
+                    health--;
+                    slime.splice(index, 1);
+                    createParticles(spiderman.x + spiderman.width / 2, spiderman.y + spiderman.height / 2, '#ff0000');
+                    updateUI();
+                    
+                    if (health <= 0) {
+                        gameState = 'lost';
+                        showGameOver('Game Over!');
+                    }
+                }
+            });
+        }
+
+        // Update coins
+        function updateCoins() {
+            coins_array.forEach((coin, index) => {
+                coin.rotation += 0.1;
+
+                // Check collision with Spiderman
+                if (!coin.collected &&
+                    coin.x < spiderman.x + spiderman.width &&
+                    coin.x + coin.width > spiderman.x &&
+                    coin.y < spiderman.y + spiderman.height &&
+                    coin.y + coin.height > spiderman.y) {
+                    coin.collected = true;
+                    coins++;
+                    coins_array.splice(index, 1);
+                    createParticles(coin.x + coin.width / 2, coin.y + coin.height / 2, '#ffd700');
+                    updateUI();
+
+                    if (coins >= 10) {
+                        gameState = 'won';
+                        showGameOver('You Win!');
+                    }
+                }
+            });
+        }
+
+        // Update particles
+        function updateParticles() {
+            particles.forEach((p, index) => {
+                p.x += p.vx;
+                p.y += p.vy;
+                p.life--;
+                if (p.life <= 0) {
+                    particles.splice(index, 1);
+                }
+            });
+        }
+
+        // Draw Spiderman (pixelated blocky style)
+        function drawSpiderman() {
+            ctx.save();
+            const x = spiderman.x + spiderman.width / 2;
+            const y = spiderman.y + spiderman.height;
+            
+            // Shadow
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.3)';
+            ctx.fillRect(spiderman.x + 5, y + 3, spiderman.width - 10, 6);
+            
+            ctx.translate(spiderman.x + spiderman.width / 2, spiderman.y);
+            ctx.scale(spiderman.direction, 1);
+            
+            // Head (red square block) - centered
+            ctx.fillStyle = '#ff0000';
+            ctx.fillRect(-10, 0, 20, 20);
+            
+            // Eyes (dark rectangular eyes with lighter inner rectangle)
+            ctx.fillStyle = '#000000';
+            ctx.fillRect(-7, 4, 6, 4);
+            ctx.fillRect(1, 4, 6, 4);
+            ctx.fillStyle = '#333333';
+            ctx.fillRect(-6, 5, 4, 2);
+            ctx.fillRect(2, 5, 4, 2);
+            
+            // Torso (red rectangular block)
+            ctx.fillStyle = '#ff0000';
+            ctx.fillRect(-15, 20, 30, 25);
+            
+            // Blue "V" shape on chest
+            ctx.fillStyle = '#0000ff';
+            ctx.beginPath();
+            ctx.moveTo(-10, 25);
+            ctx.lineTo(10, 25);
+            ctx.lineTo(0, 40);
+            ctx.closePath();
+            ctx.fill();
+            
+            // Arms (red rectangular blocks)
+            ctx.fillStyle = '#ff0000';
+            // Left arm (from Spiderman's perspective)
+            ctx.fillRect(-20, 22, 8, 18);
+            // Right arm
+            ctx.fillRect(12, 22, 8, 18);
+            
+            // Legs (blue rectangular blocks)
+            ctx.fillStyle = '#0000ff';
+            // Left leg
+            ctx.fillRect(-13, 45, 10, 20);
+            // Right leg
+            ctx.fillRect(3, 45, 10, 20);
+            
+            // Feet (black rectangles)
+            ctx.fillStyle = '#000000';
+            ctx.fillRect(-15, 63, 12, 3);
+            ctx.fillRect(3, 63, 12, 3);
+            
+            ctx.restore();
+        }
+
+        // Draw goblin (cartoon style like image)
+        function drawGoblin(goblin) {
+            ctx.save();
+            const x = goblin.x + goblin.width / 2;
+            const y = goblin.y + goblin.height;
+            
+            // Shadow
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.3)';
+            ctx.fillRect(goblin.x + 5, y + 3, goblin.width - 10, 6);
+            
+            ctx.translate(goblin.x + goblin.width / 2, goblin.y + goblin.height / 2);
+            ctx.scale(goblin.direction, 1);
+            
+            // Body (olive green skin)
+            ctx.fillStyle = '#9B8B5A';
+            ctx.fillRect(-18, 15, 36, 30);
+            ctx.strokeStyle = '#000000';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(-18, 15, 36, 30);
+            
+            // Dark purple tunic
+            ctx.fillStyle = '#4B0082';
+            ctx.fillRect(-16, 18, 32, 25);
+            ctx.strokeRect(-16, 18, 32, 25);
+            
+            // Dark pink sash (diagonal from left shoulder to right hip)
+            ctx.fillStyle = '#C71585';
+            ctx.beginPath();
+            ctx.moveTo(-14, 20);
+            ctx.lineTo(12, 38);
+            ctx.lineTo(10, 40);
+            ctx.lineTo(-16, 22);
+            ctx.closePath();
+            ctx.fill();
+            ctx.strokeStyle = '#000000';
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+            
+            // Dark purple belt with pink stripe
+            ctx.fillStyle = '#4B0082';
+            ctx.fillRect(-16, 35, 32, 4);
+            ctx.strokeRect(-16, 35, 32, 4);
+            ctx.fillStyle = '#C71585';
+            ctx.fillRect(-14, 36, 28, 2);
+            
+            // Arms (olive green with dark purple gloves)
+            ctx.fillStyle = '#9B8B5A';
+            ctx.fillRect(-22, 20, 6, 20);
+            ctx.fillRect(16, 20, 6, 20);
+            ctx.strokeRect(-22, 20, 6, 20);
+            ctx.strokeRect(16, 20, 6, 20);
+            
+            // Dark purple gloves
+            ctx.fillStyle = '#4B0082';
+            ctx.fillRect(-22, 38, 6, 4);
+            ctx.fillRect(16, 38, 6, 4);
+            ctx.strokeRect(-22, 38, 6, 4);
+            ctx.strokeRect(16, 38, 6, 4);
+            
+            // Legs (olive green with dark purple boots)
+            ctx.fillStyle = '#9B8B5A';
+            ctx.fillRect(-12, 43, 8, 18);
+            ctx.fillRect(4, 43, 8, 18);
+            ctx.strokeRect(-12, 43, 8, 18);
+            ctx.strokeRect(4, 43, 8, 18);
+            
+            // Dark purple boots
+            ctx.fillStyle = '#4B0082';
+            ctx.fillRect(-12, 59, 8, 4);
+            ctx.fillRect(4, 59, 8, 4);
+            ctx.strokeRect(-12, 59, 8, 4);
+            ctx.strokeRect(4, 59, 8, 4);
+            
+            // Head (olive green, large and round)
+            ctx.fillStyle = '#9B8B5A';
+            ctx.beginPath();
+            ctx.arc(0, -8, 16, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = '#000000';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+            
+            // Pointed ears
+            ctx.fillStyle = '#9B8B5A';
+            ctx.beginPath();
+            ctx.moveTo(-14, -18);
+            ctx.lineTo(-18, -24);
+            ctx.lineTo(-10, -20);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(14, -18);
+            ctx.lineTo(18, -24);
+            ctx.lineTo(10, -20);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+            
+            // Dark purple hood covering head
+            ctx.fillStyle = '#4B0082';
+            ctx.beginPath();
+            ctx.arc(0, -8, 15, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+            
+            // Hood extension (flowing piece)
+            ctx.fillStyle = '#4B0082';
+            ctx.beginPath();
+            ctx.moveTo(-12, -6);
+            ctx.quadraticCurveTo(-20, 0, -15, 8);
+            ctx.lineTo(-8, 6);
+            ctx.quadraticCurveTo(-10, -2, -12, -6);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+            
+            // Eyes (large black ovals with angry brows)
+            if (goblin.state === 'webbed') {
+                // Crying - tears streaming down
+                ctx.fillStyle = 'rgba(100, 200, 255, 0.8)';
+                for (let i = 0; i < 3; i++) {
+                    ctx.beginPath();
+                    ctx.ellipse(-6 - i * 2, 2 + i * 3, 2, 4, 0, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.beginPath();
+                    ctx.ellipse(6 + i * 2, 2 + i * 3, 2, 4, 0, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+                
+                // Web effect
+                ctx.strokeStyle = '#ffffff';
+                ctx.lineWidth = 3;
+                ctx.beginPath();
+                ctx.moveTo(-goblin.width / 2, -goblin.height / 2);
+                ctx.lineTo(goblin.width / 2, goblin.height / 2);
+                ctx.moveTo(goblin.width / 2, -goblin.height / 2);
+                ctx.lineTo(-goblin.width / 2, goblin.height / 2);
+                ctx.stroke();
+            } else {
+                // Normal eyes - large black ovals
+                ctx.fillStyle = '#000000';
+                ctx.beginPath();
+                ctx.ellipse(-6, -10, 4, 5, 0, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.beginPath();
+                ctx.ellipse(6, -10, 4, 5, 0, 0, Math.PI * 2);
+                ctx.fill();
+                
+                // Angry brows
+                ctx.strokeStyle = '#000000';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.moveTo(-10, -14);
+                ctx.lineTo(-4, -12);
+                ctx.stroke();
+                ctx.beginPath();
+                ctx.moveTo(4, -12);
+                ctx.lineTo(10, -14);
+                ctx.stroke();
+            }
+            
+            // Mouth (wide open with fangs and tongue)
+            if (goblin.state !== 'webbed') {
+                // Wide open mouth
+                ctx.fillStyle = '#000000';
+                ctx.beginPath();
+                ctx.ellipse(0, 4, 8, 6, 0, 0, Math.PI * 2);
+                ctx.fill();
+                
+                // Red tongue
+                ctx.fillStyle = '#ff0000';
+                ctx.beginPath();
+                ctx.ellipse(0, 6, 6, 4, 0, 0, Math.PI * 2);
+                ctx.fill();
+                
+                // White fangs
+                ctx.fillStyle = '#ffffff';
+                ctx.beginPath();
+                ctx.moveTo(-4, 2);
+                ctx.lineTo(-2, 6);
+                ctx.lineTo(-6, 6);
+                ctx.closePath();
+                ctx.fill();
+                ctx.beginPath();
+                ctx.moveTo(4, 2);
+                ctx.lineTo(2, 6);
+                ctx.lineTo(6, 6);
+                ctx.closePath();
+                ctx.fill();
+            }
+            
+            ctx.restore();
+        }
+
+        // Draw web
+        function drawWeb(web) {
+            // Web line
+            ctx.shadowBlur = 5;
+            ctx.shadowColor = '#ffffff';
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.8)';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(web.startX, web.startY);
+            ctx.lineTo(web.x, web.y);
+            ctx.stroke();
+            
+            // Web blob
+            ctx.shadowBlur = 8;
+            ctx.shadowColor = '#ffffff';
+            const gradient = ctx.createRadialGradient(web.x, web.y, 0, web.x, web.y, web.width / 2);
+            gradient.addColorStop(0, '#ffffff');
+            gradient.addColorStop(0.7, '#e0e0e0');
+            gradient.addColorStop(1, 'rgba(255, 255, 255, 0.5)');
+            ctx.fillStyle = gradient;
+            ctx.beginPath();
+            ctx.arc(web.x, web.y, web.width / 2, 0, Math.PI * 2);
+            ctx.fill();
+            
+            ctx.shadowBlur = 0;
+        }
+
+        // Draw slime
+        function drawSlime(s) {
+            const x = s.x + s.width / 2;
+            const y = s.y + s.height / 2;
+            
+            // Glow effect
+            ctx.shadowBlur = 10;
+            ctx.shadowColor = '#00ff00';
+            
+            // Outer glow
+            const outerGradient = ctx.createRadialGradient(x, y, 0, x, y, s.width / 2 + 3);
+            outerGradient.addColorStop(0, 'rgba(0, 255, 0, 0.8)');
+            outerGradient.addColorStop(1, 'rgba(0, 255, 0, 0)');
+            ctx.fillStyle = outerGradient;
+            ctx.beginPath();
+            ctx.arc(x, y, s.width / 2 + 3, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // Main slime blob
+            const gradient = ctx.createRadialGradient(x, y - 2, 0, x, y, s.width / 2);
+            gradient.addColorStop(0, '#88ff88');
+            gradient.addColorStop(0.5, '#00ff00');
+            gradient.addColorStop(1, '#00aa00');
+            ctx.fillStyle = gradient;
+            ctx.beginPath();
+            ctx.arc(x, y, s.width / 2, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // Highlight
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.6)';
+            ctx.beginPath();
+            ctx.arc(x - 2, y - 2, 3, 0, Math.PI * 2);
+            ctx.fill();
+            
+            ctx.shadowBlur = 0;
+        }
+
+        // Draw coin
+        function drawCoin(coin) {
+            ctx.save();
+            const x = coin.x + coin.width / 2;
+            const y = coin.y + coin.height / 2;
+            
+            // Shadow
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.3)';
+            ctx.beginPath();
+            ctx.ellipse(x, y + 3, coin.width / 2, 2, 0, 0, Math.PI * 2);
+            ctx.fill();
+            
+            ctx.translate(x, y);
+            ctx.rotate(coin.rotation);
+            
+            // Glow effect
+            ctx.shadowBlur = 8;
+            ctx.shadowColor = '#ffd700';
+            
+            // Outer rim
+            const rimGradient = ctx.createLinearGradient(-coin.width / 2, 0, coin.width / 2, 0);
+            rimGradient.addColorStop(0, '#ccaa00');
+            rimGradient.addColorStop(0.5, '#ffd700');
+            rimGradient.addColorStop(1, '#ccaa00');
+            ctx.fillStyle = rimGradient;
+            ctx.beginPath();
+            ctx.arc(0, 0, coin.width / 2, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // Inner coin with 3D effect
+            const coinGradient = ctx.createLinearGradient(-coin.width / 3, -coin.width / 3, coin.width / 3, coin.width / 3);
+            coinGradient.addColorStop(0, '#ffed4e');
+            coinGradient.addColorStop(0.5, '#ffd700');
+            coinGradient.addColorStop(1, '#cc9900');
+            ctx.fillStyle = coinGradient;
+            ctx.beginPath();
+            ctx.arc(0, 0, coin.width / 2.5, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // Highlight
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.6)';
+            ctx.beginPath();
+            ctx.ellipse(-coin.width / 6, -coin.width / 6, coin.width / 6, coin.width / 8, -0.5, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // Dollar sign
+            ctx.fillStyle = '#cc9900';
+            ctx.font = 'bold ' + (coin.width / 2) + 'px Arial';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('$', 0, 0);
+            
+            ctx.shadowBlur = 0;
+            ctx.restore();
+        }
+
+        // Draw particles
+        function drawParticles() {
+            particles.forEach(p => {
+                const alpha = p.life / p.maxLife;
+                ctx.globalAlpha = alpha;
+                ctx.shadowBlur = 5;
+                ctx.shadowColor = p.color;
+                const gradient = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.size);
+                gradient.addColorStop(0, p.color);
+                gradient.addColorStop(1, 'rgba(255, 255, 255, 0)');
+                ctx.fillStyle = gradient;
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.shadowBlur = 0;
+            });
+            ctx.globalAlpha = 1;
+        }
+
+        // Draw background
+        function drawBackground() {
+            // Sky
+            const skyGradient = ctx.createLinearGradient(0, 0, 0, canvas.height);
+            skyGradient.addColorStop(0, '#4a90e2');
+            skyGradient.addColorStop(0.3, '#87CEEB');
+            skyGradient.addColorStop(0.6, '#98D8E8');
+            skyGradient.addColorStop(1, '#708090');
+            ctx.fillStyle = skyGradient;
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Simple buildings
+            ctx.fillStyle = '#555555';
+            for (let i = 0; i < 8; i++) {
+                const x = (i * 150) % canvas.width;
+                const height = 120 + (i % 3) * 40;
+                const width = 90;
+                
+                const buildingGradient = ctx.createLinearGradient(x, 200, x, 200 + height);
+                buildingGradient.addColorStop(0, '#666666');
+                buildingGradient.addColorStop(1, '#333333');
+                ctx.fillStyle = buildingGradient;
+                ctx.fillRect(x, 200, width, height);
+                
+                // Windows
+                ctx.fillStyle = '#ffaa00';
+                for (let j = 0; j < 3; j++) {
+                    for (let k = 0; k < Math.floor(height / 25); k++) {
+                        if ((j + k) % 2 === 0) {
+                            ctx.fillRect(x + 8 + j * 25, 210 + k * 25, 18, 15);
+                        }
+                    }
+                }
+            }
+
+            // Ground
+            const groundGradient = ctx.createLinearGradient(0, groundY, 0, canvas.height);
+            groundGradient.addColorStop(0, '#8B7355');
+            groundGradient.addColorStop(1, '#4A3D2F');
+            ctx.fillStyle = groundGradient;
+            ctx.fillRect(0, groundY, canvas.width, canvas.height - groundY);
+        }
+
+        // Update UI
+        function updateUI() {
+            coinCountEl.textContent = coins;
+            healthCountEl.textContent = health;
+        }
+
+        // Show game over
+        function showGameOver(text) {
+            gameOverTextEl.textContent = text;
+            gameOverEl.style.display = 'block';
+        }
+
+        // Restart game
+        function restartGame() {
+            gameState = 'playing';
+            coins = 0;
+            health = 3;
+            goblins = [];
+            webs = [];
+            slime = [];
+            coins_array = [];
+            particles = [];
+            spiderman.x = canvas.width / 2 - spiderman.width / 2;
+            spiderman.y = groundY - spiderman.height;
+            spiderman.vx = 0;
+            spiderman.vy = 0;
+            gameOverEl.style.display = 'none';
+            updateUI();
+            init();
+        }
+
+        // Main game loop
+        function gameLoop() {
+            if (gameState === 'playing') {
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+                drawBackground();
+                updateSpiderman();
+                updateGoblins();
+                updateWebs();
+                updateSlime();
+                updateCoins();
+                updateParticles();
+
+                drawParticles();
+                coins_array.forEach(drawCoin);
+                goblins.forEach(drawGoblin);
+                slime.forEach(drawSlime);
+                webs.forEach(drawWeb);
+                drawSpiderman();
+            }
+
+            requestAnimationFrame(gameLoop);
+        }
+
+        // Start game
+        init();
+    </script>
+</body>
+</html>
